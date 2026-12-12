@@ -1,20 +1,39 @@
 #!/bin/bash
-set -xe
+set -euo pipefail
+
+source "$(dirname "${BASH_SOURCE[0]}")/scripts/image.bash"
 
 IMAGENAME=""
 TAG=""
 OCIPATH=~/.oci
 ROOTFSPATH=~/.rootfs
 OUTPUT_PATH=""
+DIGEST=""
 
 usage() {
   cat <<USAGE
-usage: $0 imagename tag [--ocipath path] [--rootfspath path] --output path/to/image.tar.xz
+usage: $0 imagename tag [--digest sha256:<digest>] [--ocipath path] [--rootfspath path] --output path/to/image.tar.xz
 USAGE
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --digest|--ocipath|--rootfspath|--output)
+      if [[ -z ${2:-} || $2 == --* ]]; then
+        printf '%s requires a value.\n' "$1" >&2
+        exit 1
+      fi
+      ;;
+  esac
+  case "$1" in
+    --digest)
+      DIGEST="$2"
+      if [[ ! $DIGEST =~ ^${image_digest_pattern}$ ]]; then
+        echo 'Expected a full SHA-256 manifest digest.' >&2
+        exit 1
+      fi
+      shift 2
+      ;;
     --ocipath)
       OCIPATH="$2"
       shift 2
@@ -56,32 +75,30 @@ if [[ -z "$IMAGENAME" || -z "$TAG" || -z "$OUTPUT_PATH" ]]; then
   exit 1
 fi
 
-mkdir -p "$OCIPATH"
-mkdir -p "$ROOTFSPATH"
-mkdir -p "$(dirname "$OUTPUT_PATH")"
+validate_image_reference "$IMAGENAME" "$TAG"
 
-SKOPEO_INSPECT_CREDS_ARGS=()
-SKOPEO_COPY_CREDS_ARGS=()
-if [[ -n "${DOCKERHUB_USERNAME:-}" && -n "${DOCKERHUB_TOKEN:-}" ]]; then
-  if skopeo copy --help 2>&1 | grep -q -- '--src-creds'; then
-    SKOPEO_INSPECT_CREDS_ARGS=(--creds "${DOCKERHUB_USERNAME}:${DOCKERHUB_TOKEN}")
-    SKOPEO_COPY_CREDS_ARGS=(--src-creds "${DOCKERHUB_USERNAME}:${DOCKERHUB_TOKEN}")
-  else
-    SKOPEO_INSPECT_CREDS_ARGS=(--creds "${DOCKERHUB_USERNAME}:${DOCKERHUB_TOKEN}")
-    SKOPEO_COPY_CREDS_ARGS=(--creds "${DOCKERHUB_USERNAME}:${DOCKERHUB_TOKEN}")
+scratch=$(mktemp -d)
+archive_tmp=""
+cleanup() {
+  rm -rf -- "$scratch"
+  if [[ -n $archive_tmp ]]; then
+    rm -f -- "$archive_tmp"
   fi
-fi
+}
+trap cleanup EXIT
+configure_registry_auth "$scratch"
+DIGEST=$(resolve_image_digest "$IMAGENAME" "$TAG" "$scratch" "$DIGEST")
 
-DIGEST_LIST=$(skopeo inspect "${SKOPEO_INSPECT_CREDS_ARGS[@]}" --raw docker://"$IMAGENAME":"$TAG" | jq -r '.manifests[] | select(.platform.architecture=="amd64") | .digest')
-NUM_DIGESTS="$(echo "$DIGEST_LIST" | wc -l)"
+output_dir=$(dirname -- "$OUTPUT_PATH")
+oci_image="$OCIPATH/$IMAGENAME:$TAG"
+rootfs="$ROOTFSPATH/$IMAGENAME"
+mkdir -p -- "$(dirname -- "$oci_image")" "$(dirname -- "$rootfs")" "$output_dir"
 
-if [[ ! "$NUM_DIGESTS" -eq 1 ]]; then
-    echo "number of image is ${NUM_DIGESTS}"
-    exit 1
-fi
+skopeo copy "${skopeo_auth_args[@]}" --retry-times 3 "docker://$IMAGENAME@$DIGEST" "oci:$oci_image"
+rm -rf -- "$rootfs"
+umoci raw unpack --image "$oci_image" "$rootfs"
 
-
-skopeo copy "${SKOPEO_COPY_CREDS_ARGS[@]}" docker://"$IMAGENAME":"$TAG" oci:"$OCIPATH"/"$IMAGENAME":"$TAG"
-rm -rf "$ROOTFSPATH/$IMAGENAME"
-umoci raw unpack --image "$OCIPATH"/"$IMAGENAME":"$TAG" "$ROOTFSPATH/$IMAGENAME"
-tar -I "xz -9e" -cf "$OUTPUT_PATH" --numeric-owner --xattrs --acls --selinux -p -C "$ROOTFSPATH/$IMAGENAME" .
+archive_tmp=$(mktemp -- "$output_dir/.rootfs.XXXXXXXX")
+tar -I "xz -9e" -cf "$archive_tmp" --numeric-owner --xattrs --acls --selinux -p -C "$rootfs" .
+chmod "$(printf '%03o' "$((0666 & ~$(umask)))")" "$archive_tmp"
+mv -fT -- "$archive_tmp" "$OUTPUT_PATH"

@@ -1,0 +1,7 @@
+#!/bin/bash
+set -euo pipefail
+
+[[ $1 == raw && $2 == unpack && $3 == --image ]]
+rootfs=$5
+mkdir -p "$rootfs/etc"
+printf 'ID=alpine\nVERSION_ID=3.25\n' > "$rootfs/etc/os-release"

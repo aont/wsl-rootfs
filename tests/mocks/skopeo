@@ -1,0 +1,29 @@
+#!/bin/bash
+set -euo pipefail
+
+command=$1
+shift
+printf '%s\n' "$command $*" >> "$SKOPEO_LOG"
+case "$command" in
+  inspect)
+    if [[ ${REGISTRY_FAIL:-false} == true ]]; then
+      echo 'mock registry unavailable' >&2
+      exit 1
+    fi
+    if [[ " $* " == *' --config '* ]]; then
+      default_config='{"os":"linux","architecture":"amd64"}'
+      printf '%s\n' "${IMAGE_CONFIG:-$default_config}"
+    else
+      ref=${!#}
+      cat "${MANIFEST_DIR}/${ref##*/}.json"
+    fi
+    ;;
+  manifest-digest)
+    sha256sum "$1" | awk '{print "sha256:" $1}'
+    ;;
+  copy)
+    ;;
+  *)
+    exit 2
+    ;;
+esac
