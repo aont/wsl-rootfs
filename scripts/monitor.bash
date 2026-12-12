@@ -47,6 +47,16 @@ trap 'exit 143' TERM
 
 published_digest() {
   local release=$1 asset_id
+  if ! jq -e --arg legacy "$legacy_pattern" '
+    (.tag_name | test($legacy)) or any(.assets[]?; .name == "metadata.json")
+  ' <<< "$release" >/dev/null; then
+    jq -er --arg digest "$image_digest_pattern" '
+      .body | split("\n") | map(rtrimstr("\r") | select(startswith("Manifest digest: ")))
+      | select(length == 1) | .[0]
+      | capture("\\AManifest digest: `(?<digest>" + $digest + ")`\\z").digest
+    ' <<< "$release"
+    return
+  fi
   asset_id=$(jq -er '
     [.assets[] | select(.name == "metadata.json") | .id]
     | select(length == 1) | .[0] | select(type == "number" and . > 0 and floor == .)
@@ -66,15 +76,6 @@ published_digest() {
             ($tag | ltrimstr($id + "-") | split("-")[1]) == (.manifest_digest[7:19])))
       | .manifest_digest
     '
-}
-
-upload_asset() {
-  local path=$1 name=${1##*/}
-  printf 'Authorization: Bearer %s\n' "${GH_TOKEN:?Set GH_TOKEN}" |
-    curl --fail-with-body --silent --show-error --header @- \
-      --header 'Content-Type: application/octet-stream' --data-binary "@$path" \
-      "https://uploads.github.com/$releases_endpoint/$draft_id/assets?name=$name" |
-    jq -e --arg name "$name" '.name == $name and .state == "uploaded"' >/dev/null
 }
 
 if [[ ! $force =~ ^(true|false)$ || ! $dry_run =~ ^(true|false)$ ]]; then
@@ -118,27 +119,23 @@ mkdir -p dist
 sudo --preserve-env=DOCKERHUB_USERNAME,DOCKERHUB_TOKEN bash "$script_dir/../build.bash" \
   "$image" "$tag" --digest "$digest" --output "dist/$archive"
 
-phase='verifying the archive and generating metadata'
+phase='verifying the archive'
 xz -t -- "dist/$archive"
 tar -tJf "dist/$archive" >/dev/null
-(cd dist && sha256sum -- "$archive" > "$archive.sha256" && sha256sum -c -- "$archive.sha256")
-read -r archive_sha256 _ < "dist/$archive.sha256"
-built_at=$(date -u +%FT%TZ)
-commit=$(git rev-parse HEAD)
-jq -n --arg id "$id" --arg image "$image" --arg tag "$tag" --arg digest "$digest" \
-  --arg built_at "$built_at" --arg commit "$commit" --arg checksum "$archive_sha256" '{
-    id: $id, image: $image, tag: $tag, platform: "linux/amd64", manifest_digest: $digest,
-    built_at: $built_at, git_commit: $commit, archive_sha256: $checksum
-  }' > dist/metadata.json
+checksum=$(sha256sum -- "dist/$archive")
+archive_sha256=${checksum%% *}
 
 if [[ $dry_run == true ]]; then
   report 'Dry run verified the archive for `%s`.' "$digest"
   exit 0
 fi
 
+built_at=$(date -u +%FT%TZ)
+commit=$(git rev-parse HEAD)
 printf -v body 'Image: `%s:%s` (linux/amd64)
 Manifest digest: `%s`
 Archive SHA-256: `%s`
+Build time (UTC): `%s`
 Build commit: `%s`
 
 Download `%s`, then import it from PowerShell.
@@ -146,7 +143,7 @@ Download `%s`, then import it from PowerShell.
 ```powershell
 wsl --import %s C:\\WSL\\%s .\\%s
 ```
-' "$image" "$tag" "$digest" "$archive_sha256" "$commit" "$archive" "$id" "$id" "$archive"
+' "$image" "$tag" "$digest" "$archive_sha256" "$built_at" "$commit" "$archive" "$id" "$id" "$archive"
 
 phase='reserving a release tag'
 release_tag=$(reserve_release_tag "$commit" patch)
@@ -160,10 +157,12 @@ draft_id=$(gh api --method POST "$releases_endpoint" \
     | select(type == "number" and . > 0 and floor == .)
   ')
 
-phase='uploading release assets'
-upload_asset "dist/$archive"
-upload_asset "dist/$archive.sha256"
-upload_asset dist/metadata.json
+phase='uploading the release archive'
+printf 'Authorization: Bearer %s\n' "${GH_TOKEN:?Set GH_TOKEN}" |
+  curl --fail-with-body --silent --show-error --header @- \
+    --header 'Content-Type: application/octet-stream' --data-binary "@dist/$archive" \
+    "https://uploads.github.com/$releases_endpoint/$draft_id/assets?name=$archive" |
+  jq -e --arg name "$archive" '.name == $name and .state == "uploaded"' >/dev/null
 
 phase='publishing the release'
 gh api --method PATCH "$releases_endpoint/$draft_id" -F draft=false -f make_latest=false |

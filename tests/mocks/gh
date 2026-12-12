@@ -98,8 +98,10 @@ case "$method $endpoint" in
     ;;
   "PATCH repos/test/rootfs/releases/900")
     [[ $draft == false && $latest == false ]]
-    [[ $(wc -l < "$API_DIR/uploads") == 3 ]]
-    jq '.draft = false' "$API_DIR/created.json" > "$API_DIR/published.json"
+    [[ $(wc -l < "$API_DIR/uploads") == 1 ]]
+    jq --rawfile body "$API_DIR/body" --arg asset "$(cat "$API_DIR/uploads")" '
+      .draft = false | .body = $body | .assets = [{name: $asset}]
+    ' "$API_DIR/created.json" > "$API_DIR/published.json"
     cp "$API_DIR/published.json" "$API_DIR/created.json"
     cat "$API_DIR/published.json"
     [[ ${PUBLISH_RESPONSE_LOST:-false} != true ]]

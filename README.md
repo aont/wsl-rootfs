@@ -93,7 +93,7 @@ The **Monitor Docker images and publish WSL rootfs** workflow checks Docker Hub 
 
 Both workflows share repository-wide `vMAJOR.MINOR.PATCH` tags and publish one Release per image build. The first patch release is `v0.0.1`. Each new version starts from the numerically highest matching Git tag or Release tag, including drafts. Components are non-negative integers with no leading zeros, and the tag has no suffix. Monitoring always increments PATCH. Every publication reserves a new tag after a successful build, including forced rebuilds and builds of the same commit. Skipped builds, dry runs, and failed builds leave the version sequence untouched. A publication failure can leave a reserved tag without a published Release.
 
-Monitoring compares the full digest in `metadata.json` from the latest published Release for that series. It recognizes versioned Releases by their `<id>-amd64.tar.xz` asset and also reads the existing date-and-digest tag format. Manual build assets use a different filename format and do not affect monitoring.
+Monitoring compares the full manifest digest in the latest published Release for that series. New Releases record it in the Release body. Earlier Releases can supply it through their `metadata.json` asset. Monitoring recognizes versioned Releases by their `<id>-amd64.tar.xz` asset and also reads the existing date-and-digest tag format. Manual build assets use a different filename format and do not affect monitoring.
 
 | Monitoring ID | Docker Hub image |
 |---|---|
@@ -127,12 +127,12 @@ gh workflow run build-image-release.yml -f docker_hub_image=ubuntu:24.04 -f vers
 
 ### Download a rootfs
 
-Find a monitored image by the Release title, such as **v0.0.1 — Rocky Linux 9**, or look for the corresponding archive, such as `rocky-9-amd64.tar.xz`. Earlier monitored Releases are still available under their original tags, such as `rocky-9-20261212-aec7b43ad559`. The assets for both formats include the `<id>-amd64.tar.xz` archive, its `.sha256` checksum file, and `metadata.json` with the source image, full manifest digest, build time, archive checksum, and build commit. [GitHub Releases](https://github.com/aont/wsl-rootfs/releases)
+Find a monitored image by the Release title, such as **v0.0.1 — Rocky Linux 9**, or look for the corresponding archive, such as `rocky-9-amd64.tar.xz`. Earlier monitored Releases are still available under their original tags, such as `rocky-9-20261212-aec7b43ad559`. Each new Release uploads only the rootfs archive. Monitored Releases list the source image, full manifest digest, build time, archive checksum, and build commit in the Release body. [GitHub Releases](https://github.com/aont/wsl-rootfs/releases)
 
-Download the archive and checksum side by side, then verify and import the archive using the command in the Release body.
+Compare the downloaded archive's checksum with the `Archive SHA-256` value in the Release body, then use the import command provided there.
 
 ```bash
-sha256sum -c rocky-9-amd64.tar.xz.sha256
+sha256sum rocky-9-amd64.tar.xz
 ```
 
 For a manual build, find the source image in the title, such as **v0.0.2 — ubuntu:24.04**, and download the `<image>_<tag>_<short-commit>.tar.xz` asset. Use its filename in the [WSL import command](#import-into-wsl).

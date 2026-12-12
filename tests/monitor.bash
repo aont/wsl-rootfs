@@ -130,11 +130,7 @@ DRY_RUN=true run_all > "$scratch/stdout"
 [[ $(rg -c 'Skipped' "$GITHUB_STEP_SUMMARY") == 12 ]]
 [[ $(rg -c 'Dry run verified' "$GITHUB_STEP_SUMMARY") == 1 ]]
 rg -Fq '**rocky-9** — Dry run verified' "$GITHUB_STEP_SUMMARY"
-jq -e --arg digest "$new_digest" --arg commit "$commit" '
-  .id == "rocky-9" and .tag == "9" and .platform == "linux/amd64" and
-  .manifest_digest == $digest and .git_commit == $commit
-' dist/metadata.json >/dev/null
-(cd dist && sha256sum -c rocky-9-amd64.tar.xz.sha256)
+xz -t dist/rocky-9-amd64.tar.xz
 assert_no_publication
 
 API_FAIL=true expect_failure monitor rocky-9
@@ -184,9 +180,9 @@ rg -Fq 'Failed while building the rootfs archive' "$scratch/stdout"
 assert_no_publication
 
 # An upload failure removes the run's draft and leaves its tag reserved.
-FORCE=true FAIL_ASSET=metadata.json expect_failure monitor rocky-9
+FORCE=true FAIL_ASSET=rocky-9-amd64.tar.xz expect_failure monitor rocky-9
 rg -Fxq 'DELETE repos/test/rootfs/releases/900' "$API_DIR/log"
-rg -Fq 'Failed while uploading release assets' "$GITHUB_STEP_SUMMARY"
+rg -Fq 'Failed while uploading the release archive' "$GITHUB_STEP_SUMMARY"
 [[ $(cat "$API_DIR/refs/v0.0.4/sha") == "$commit" ]]
 test ! -e "$API_DIR/created.json"
 test ! -e "$API_DIR/published.json"
@@ -195,8 +191,8 @@ cmp "$API_DIR/page2.json" "$scratch/published-before.json"
 make_registry_image rocky-9 "$rocky_image" 9 newer "sha256:$sha256" > /dev/null
 : > "$API_DIR/uploads"
 monitor rocky-9 > "$scratch/stdout"
-jq -e '.tag_name == "v0.0.5" and .name == "v0.0.5 — Rocky Linux 9" and .draft == false' \
-  "$API_DIR/published.json" >/dev/null
+jq -e '.tag_name == "v0.0.5" and .name == "v0.0.5 — Rocky Linux 9" and .draft == false and
+  [.assets[].name] == ["rocky-9-amd64.tar.xz"]' "$API_DIR/published.json" >/dev/null
 
 # A forced rebuild of an unchanged digest on the same commit reserves a new tag.
 make_registry_image rocky-9 "$rocky_image" 9 new "sha256:$sha256" > /dev/null
@@ -215,5 +211,25 @@ if rg -q '^DELETE ' "$API_DIR/log"; then
   echo 'Unexpected deletion after publishing' >&2
   exit 1
 fi
+
+# A Release with only the archive supplies its full digest in the body.
+checksum=$(sha256sum dist/rocky-9-amd64.tar.xz)
+rg -Fxq "Archive SHA-256: \`${checksum%% *}\`" "$API_DIR/body"
+jq '[. + {published_at: "2026-12-15T00:00:00Z"}]' "$API_DIR/published.json" > "$API_DIR/page4.json"
+: > "$API_DIR/log"
+monitor rocky-9 > "$scratch/stdout"
+rg -Fq 'Skipped' "$scratch/stdout"
+assert_no_publication
+if rg -q '/releases/assets/' "$API_DIR/log"; then
+  echo 'Unexpected metadata asset download' >&2
+  exit 1
+fi
+
+jq --arg digest "$new_digest" '.[0].body |= sub($digest; ($digest[:19]))' \
+  "$API_DIR/page4.json" > "$scratch/page4.json"
+mv "$scratch/page4.json" "$API_DIR/page4.json"
+expect_failure monitor rocky-9
+rg -Fq 'Failed while reading published metadata' "$scratch/stdout"
+assert_no_publication
 
 echo 'Monitor tests passed.'
