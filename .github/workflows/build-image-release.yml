@@ -43,18 +43,25 @@ jobs:
           IMAGE_BASENAME="${IMAGE_NAME##*/}"
 
           SHORT_SHA="$(git rev-parse --short=7 HEAD)"
-          EXISTING_RELEASE_TAG="$(git tag --points-at HEAD --list 'v1.1.*' | sort -V | tail -1)"
-          if [[ -n "$EXISTING_RELEASE_TAG" ]]; then
-            RELEASE_TAG="$EXISTING_RELEASE_TAG"
-          else
-            LATEST_PATCH="$(git tag --list 'v1.1.*' | sed -nE 's/^v1\.1\.([0-9]+)$/\1/p' | sort -n | tail -1)"
-            if [[ -z "$LATEST_PATCH" ]]; then
-              NEXT_PATCH=0
-            else
-              NEXT_PATCH=$((LATEST_PATCH + 1))
-            fi
-            RELEASE_TAG="v1.1.${NEXT_PATCH}"
-          fi
+          RELEASE_TAG="$(python3 - <<'PY'
+          import re
+          import subprocess
+
+          version_pattern = re.compile(rb"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+
+          def latest_version(*tag_options):
+              tags = subprocess.check_output(["git", "tag", *tag_options, "--list", "v*.*.*"])
+              matches = (version_pattern.fullmatch(tag) for tag in tags.splitlines())
+              return max((tuple(map(int, match.groups())) for match in matches if match), default=None)
+
+          version = latest_version("--points-at", "HEAD")
+          if version is None:
+              major, minor, patch = latest_version() or (0, 0, 0)
+              version = (major, minor, patch + 1)
+
+          print("v{}.{}.{}".format(*version))
+          PY
+          )"
 
           OUTPUT_FILENAME="${IMAGE_BASENAME}_${IMAGE_TAG}_${SHORT_SHA}.tar.xz"
 
