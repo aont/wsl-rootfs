@@ -16,18 +16,16 @@ resolve() {
 }
 
 resolve ubuntu:24.04
-rg -Fxq 'release_tag=v0.0.1' "$GITHUB_OUTPUT"
+rg -Fxq 'image_name=ubuntu' "$GITHUB_OUTPUT"
+rg -Fxq 'image_tag=24.04' "$GITHUB_OUTPUT"
+rg -Fxq "output_filename=ubuntu_24.04_$(git rev-parse --short=7 HEAD).tar.xz" "$GITHUB_OUTPUT"
 
-git tag v1.1.9
-git tag v1.1.10
-git tag v99.0.0-20261212-aec7b43ad559
-resolve docker.io/library/ubuntu:24.04
-rg -Fxq 'release_tag=v1.1.10' "$GITHUB_OUTPUT"
+git tag v1.2.3
+resolve registry.example:5000/library/ubuntu:24.04
+rg -Fxq 'image_name=registry.example:5000/library/ubuntu' "$GITHUB_OUTPUT"
+[[ $(wc -l < "$GITHUB_OUTPUT") == 3 ]]
 
-git -c user.name=Test -c user.email=test@example.com commit -qm next --allow-empty
-git tag rocky-9-20261212-aec7b43ad559
 resolve ghcr.io/example/ubuntu:custom
-rg -Fxq 'release_tag=v1.1.11' "$GITHUB_OUTPUT"
 rg -Fxq 'image_name=ghcr.io/example/ubuntu' "$GITHUB_OUTPUT"
 rg -Fxq 'image_tag=custom' "$GITHUB_OUTPUT"
 rg -Fxq "output_filename=ubuntu_custom_$(git rev-parse --short=7 HEAD).tar.xz" "$GITHUB_OUTPUT"

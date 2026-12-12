@@ -3,6 +3,7 @@ set -euo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$script_dir/image.bash"
+source "$script_dir/release-tag.bash"
 
 id=${MONITOR_ID:?Set MONITOR_ID}
 force=${FORCE:-false}
@@ -52,6 +53,7 @@ published_digest() {
   ' <<< "$release") || return
   gh api -H 'Accept: application/octet-stream' "$releases_endpoint/assets/$asset_id" |
     jq -ers --arg id "$id" --arg tag "$(jq -r '.tag_name' <<< "$release")" \
+      --arg legacy "$legacy_pattern" \
       --arg digest "$image_digest_pattern" --arg image "$image_name_pattern" --arg image_tag "$image_tag_pattern" '
       def matches($pattern): type == "string" and test("\\A(" + $pattern + ")\\z");
       if length == 1 and (.[0] | type == "object") then .[0] else error("Invalid metadata document") end
@@ -60,32 +62,10 @@ published_digest() {
           (.manifest_digest | matches($digest)) and
           (.built_at | type == "string" and (try (fromdateiso8601 | type == "number") catch false)) and
           (.git_commit | matches("[a-f0-9]{40}")) and (.archive_sha256 | matches("[a-f0-9]{64}")) and
-          ($tag | ltrimstr($id + "-") | split("-")[1]) == (.manifest_digest[7:19]))
+          (($tag | test($legacy) | not) or
+            ($tag | ltrimstr($id + "-") | split("-")[1]) == (.manifest_digest[7:19])))
       | .manifest_digest
     '
-}
-
-choose_release_tag() {
-  local base=$1 refs occupied candidate
-  refs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$base" |
-    jq -ces 'select(length > 0 and all(.[]; type == "array")) | add
-      | map(.ref) | select(all(.[]; type == "string" and startswith("refs/tags/")))') || return
-  occupied=$(jq -cn --argjson refs "$refs" --slurpfile releases "$scratch/releases.json" '
-    ($refs | map(ltrimstr("refs/tags/"))) + ($releases[0] | map(.tag_name))
-  ') || return
-  candidate=$base
-  if jq -e --arg tag "$candidate" 'index($tag) != null' <<< "$occupied" >/dev/null; then
-    if [[ ! ${GITHUB_RUN_ID:-} =~ ^[0-9]+$ || ! ${GITHUB_RUN_ATTEMPT:-} =~ ^[0-9]+$ ]]; then
-      echo 'A duplicate release tag requires a run ID and attempt number.' >&2
-      return 1
-    fi
-    candidate="$base-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-    if jq -e --arg tag "$candidate" 'index($tag) != null' <<< "$occupied" >/dev/null; then
-      printf 'Release tag %s is already in use.\n' "$candidate" >&2
-      return 1
-    fi
-  fi
-  printf '%s\n' "$candidate"
 }
 
 upload_asset() {
@@ -105,6 +85,7 @@ target=$(bash "$script_dir/images.bash" "$id" | jq -ce '.include[0]')
 image=$(jq -r '.image' <<< "$target")
 tag=$(jq -r '.tag' <<< "$target")
 name=$(jq -r '.name' <<< "$target")
+archive="$id-amd64.tar.xz"
 scratch=$(mktemp -d)
 
 phase='resolving the linux/amd64 manifest'
@@ -112,16 +93,17 @@ configure_registry_auth "$scratch"
 digest=$(resolve_image_digest "$image" "$tag" "$scratch")
 
 phase='reading release history'
-release_pattern="^${id//./\\.}-[0-9]{8}-[a-f0-9]{12}(-[0-9]+-[0-9]+)?$"
-gh api --paginate "$releases_endpoint" |
-  jq -ces 'select(length > 0 and all(.[]; type == "array")) | add
-    | select(all(.[]; (.tag_name | type == "string") and (.draft | type == "boolean")))' > "$scratch/releases.json"
-previous=$(jq -c --arg pattern "$release_pattern" '
-  [.[] | select(.draft == false and (.tag_name | test($pattern)))]
+legacy_pattern="\\A${id//./\\.}-[0-9]{8}-[a-f0-9]{12}(-[0-9]+-[0-9]+)?\\z"
+previous=$(list_repository_releases | jq -c --arg legacy "$legacy_pattern" \
+  --arg version "$release_version_pattern" --arg archive "$archive" '
+  if all(.[]; (.draft | type == "boolean")) then .
+  else error("Invalid release draft status") end
+  | [.[] | select(.draft == false and ((.tag_name | test($legacy)) or
+      ((.tag_name | test("\\A" + $version + "\\z")) and any(.assets[]?; .name == $archive))))]
   | if all(.[]; (.published_at | (try (fromdateiso8601 | type == "number") catch false))
       and (.id | type == "number"))
     then max_by([.published_at, .id]) else error("Invalid published release") end
-' "$scratch/releases.json")
+')
 if [[ $previous != null ]]; then
   phase='reading published metadata'
   previous_digest=$(published_digest "$previous")
@@ -132,7 +114,6 @@ if [[ $previous != null ]]; then
 fi
 
 phase='building the rootfs archive'
-archive="$id-amd64.tar.xz"
 mkdir -p dist
 sudo --preserve-env=DOCKERHUB_USERNAME,DOCKERHUB_TOKEN bash "$script_dir/../build.bash" \
   "$image" "$tag" --digest "$digest" --output "dist/$archive"
@@ -155,12 +136,6 @@ if [[ $dry_run == true ]]; then
   exit 0
 fi
 
-phase='selecting a release tag'
-release_date=${built_at%%T*}
-digest_hex=${digest#sha256:}
-release_tag=$(choose_release_tag "$id-${release_date//-/}-${digest_hex:0:12}")
-
-phase='creating the draft release'
 printf -v body 'Image: `%s:%s` (linux/amd64)
 Manifest digest: `%s`
 Archive SHA-256: `%s`
@@ -172,8 +147,13 @@ Download `%s`, then import it from PowerShell.
 wsl --import %s C:\\WSL\\%s .\\%s
 ```
 ' "$image" "$tag" "$digest" "$archive_sha256" "$commit" "$archive" "$id" "$id" "$archive"
+
+phase='reserving a release tag'
+release_tag=$(reserve_release_tag "$commit" patch)
+
+phase='creating the draft release'
 draft_id=$(gh api --method POST "$releases_endpoint" \
-  -f "tag_name=$release_tag" -f "target_commitish=$commit" -f "name=$name — $release_date" \
+  -f "tag_name=$release_tag" -f "target_commitish=$commit" -f "name=$release_tag — $name" \
   -f "body=$body" -F draft=true -f make_latest=false |
   jq -er --arg tag "$release_tag" '
     select(.draft == true and .tag_name == $tag) | .id

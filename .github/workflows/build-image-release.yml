@@ -7,6 +7,15 @@ on:
         description: "Docker Hub image name (example: ubuntu:noble-20251013)"
         required: true
         type: string
+      version_bump:
+        description: Version component to increment
+        type: choice
+        required: true
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
 
 permissions:
   contents: write
@@ -46,9 +55,18 @@ jobs:
           mkdir -p dist
           sudo --preserve-env=DOCKERHUB_USERNAME,DOCKERHUB_TOKEN bash ./build.bash \
             "$IMAGE_NAME" "$IMAGE_TAG" --output "dist/$OUTPUT_FILENAME"
-      - name: Upload archive to GitHub Release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ steps.params.outputs.release_tag }}
-          files: dist/${{ steps.params.outputs.output_filename }}
-          generate_release_notes: true
+
+      - name: Reserve tag and publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_BUMP: ${{ inputs.version_bump }}
+          IMAGE_NAME: ${{ steps.params.outputs.image_name }}
+          IMAGE_TAG: ${{ steps.params.outputs.image_tag }}
+          OUTPUT_FILENAME: ${{ steps.params.outputs.output_filename }}
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse HEAD)
+          release_tag=$(bash scripts/release-tag.bash "$commit" "$VERSION_BUMP")
+          gh release create "$release_tag" "dist/$OUTPUT_FILENAME" --verify-tag --generate-notes \
+            --title "$release_tag — $IMAGE_NAME:$IMAGE_TAG"

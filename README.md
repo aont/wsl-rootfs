@@ -91,6 +91,10 @@ This workflow checks out the repository, installs required tools, runs `build.ba
 
 The **Monitor Docker images and publish WSL rootfs** workflow checks Docker Hub every six hours, at 00:17, 06:17, 12:17, and 18:17 UTC (03:17, 09:17, 15:17, and 21:17 JST). It builds the first archive for each series and rebuilds when its `linux/amd64` manifest digest changes. The Actions job summary reports the outcome for each series.
 
+Both workflows share repository-wide `vMAJOR.MINOR.PATCH` tags and publish one Release per image build. The first patch release is `v0.0.1`. Each new version starts from the numerically highest matching Git tag or Release tag, including drafts. Components are non-negative integers with no leading zeros, and the tag has no suffix. Monitoring always increments PATCH. Every publication reserves a new tag after a successful build, including forced rebuilds and builds of the same commit. Skipped builds, dry runs, and failed builds leave the version sequence untouched. A publication failure can leave a reserved tag without a published Release.
+
+Monitoring compares the full digest in `metadata.json` from the latest published Release for that series. It recognizes versioned Releases by their `<id>-amd64.tar.xz` asset and also reads the existing date-and-digest tag format. Manual build assets use a different filename format and do not affect monitoring.
+
 | Monitoring ID | Docker Hub image |
 |---|---|
 | `alpine-3.25` | `alpine:3.25` |
@@ -115,11 +119,15 @@ In GitHub Actions, select **Monitor Docker images and publish WSL rootfs**, then
 gh workflow run monitor.yml -f target=rocky-9 -f force=true -f dry_run=true
 ```
 
-To publish an arbitrary tagged image, run **Build rootfs image and upload to release** with a `docker_hub_image` such as `ubuntu:24.04`. This workflow continues to use `vMAJOR.MINOR.PATCH` tags and reuses the SemVer tag already on the current commit when present. Both workflows use the existing `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` secrets when configured.
+To publish an arbitrary tagged image, run **Build rootfs image and upload to release** with a `docker_hub_image` such as `ubuntu:24.04`. Select a `version_bump` of `patch` (default), `minor`, or `major`. From `v1.2.3`, these produce `v1.2.4`, `v1.3.0`, or `v2.0.0`, respectively. Both workflows use the existing `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` secrets when configured.
+
+```bash
+gh workflow run build-image-release.yml -f docker_hub_image=ubuntu:24.04 -f version_bump=patch
+```
 
 ### Download a rootfs
 
-Find the series by its tag prefix, such as `rocky-9-`. Each tag includes the UTC date and the first 12 hex characters of the manifest digest. The release assets are the `<id>-amd64.tar.xz` archive, its `.sha256` checksum file, and `metadata.json` with the source image, full manifest digest, build time, archive checksum, and build commit. [GitHub Releases](https://github.com/aont/wsl-rootfs/releases)
+Find a monitored image by the Release title, such as **v0.0.1 — Rocky Linux 9**, or look for the corresponding archive, such as `rocky-9-amd64.tar.xz`. Earlier monitored Releases are still available under their original tags, such as `rocky-9-20261212-aec7b43ad559`. The assets for both formats include the `<id>-amd64.tar.xz` archive, its `.sha256` checksum file, and `metadata.json` with the source image, full manifest digest, build time, archive checksum, and build commit. [GitHub Releases](https://github.com/aont/wsl-rootfs/releases)
 
 Download the archive and checksum side by side, then verify and import the archive using the command in the Release body.
 
@@ -127,12 +135,14 @@ Download the archive and checksum side by side, then verify and import the archi
 sha256sum -c rocky-9-amd64.tar.xz.sha256
 ```
 
+For a manual build, find the source image in the title, such as **v0.0.2 — ubuntu:24.04**, and download the `<image>_<tag>_<short-commit>.tar.xz` asset. Use its filename in the [WSL import command](#import-into-wsl).
+
 ### Add or remove a monitoring target
 
 Edit the array in [images.json](./images.json). Use a unique `id` made of lowercase letters and digits with optional single hyphen or dot separators. Choose a fully qualified image repository and set its `tag` separately. Add `name` to supply a readable Release title, or omit it to use the ID.
 
 1. Confirm that the tag resolves to a single `linux/amd64` image.
-2. Run `bash scripts/images.bash all` to validate the configuration, then run `bash tests/build.bash`, `bash tests/monitor.bash`, and `bash tests/manual.bash`.
+2. Run `bash scripts/images.bash all` to validate the configuration, then run `bash tests/build.bash`, `bash tests/monitor.bash`, `bash tests/manual.bash`, and `bash tests/release-tag.bash`.
 3. Once the workflow and configuration are on GitHub, run the new ID with `dry_run=true`. For a rollout across all series, use `target=all`, `force=true`, and `dry_run=true`.
 4. After the first publication, rerun with `force=false` and check that unchanged series are skipped.
 

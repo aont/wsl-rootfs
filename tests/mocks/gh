@@ -7,32 +7,48 @@ method=GET
 endpoint=''
 tag=''
 target=''
+title=''
 release_body=''
 draft=''
 latest=''
 paginate=false
+include=false
+ref=''
+sha=''
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --method) method=$2; shift 2 ;;
     -H) shift 2 ;;
     --paginate) paginate=true; shift ;;
+    --include) include=true; shift ;;
     --silent) shift ;;
     -f|-F)
       case "$2" in
         tag_name=*) tag=${2#*=} ;;
         target_commitish=*) target=${2#*=} ;;
+        name=*) title=${2#*=} ;;
         body=*) release_body=${2#*=} ;;
         draft=*) draft=${2#*=} ;;
         make_latest=*) latest=${2#*=} ;;
+        ref=*) ref=${2#*=} ;;
+        sha=*) sha=${2#*=} ;;
       esac
       shift 2
       ;;
     *) endpoint=$1; shift ;;
   esac
 done
+
+ref_error() {
+  printf 'HTTP/2.0 %s\r\nContent-Type: application/json\r\n\r\n' "$1"
+  jq -nc --arg message "$2" '{message: $message}'
+  printf 'gh: %s (HTTP %s)\n' "$2" "${1%% *}" >&2
+  exit 1
+}
+
 printf '%s %s\n' "$method" "$endpoint" >> "$API_DIR/log"
 case "$method $endpoint" in
-  "GET repos/test/rootfs/releases")
+  "GET repos/test/rootfs/releases?per_page=100")
     [[ $paginate == true ]]
     cat "$API_DIR"/page*.json
     [[ ${API_FAIL:-false} != true ]]
@@ -40,13 +56,42 @@ case "$method $endpoint" in
   "GET repos/test/rootfs/releases/assets/"*)
     cat "$API_DIR/asset-${endpoint##*/}.json"
     ;;
-  "GET repos/test/rootfs/git/matching-refs/tags/"*)
-    cat "$API_DIR/refs.json"
+  "GET repos/test/rootfs/tags?per_page=100")
+    [[ $paginate == true ]]
+    cat "$API_DIR"/tag-page*.json
+    shopt -s nullglob
+    reserved_tags=("$API_DIR"/refs/*)
+    jq -cn --args '$ARGS.positional | map({name: .})' -- "${reserved_tags[@]##*/}"
+    ;;
+  "POST repos/test/rootfs/git/refs")
+    [[ $include == true && $ref == refs/tags/* && $sha == "$(git rev-parse HEAD)" ]]
+    if [[ -n ${REF_ERROR:-} ]]; then
+      ref_error "$REF_ERROR" 'Mock create ref failure'
+    fi
+    ref_dir="$API_DIR/refs/${ref##*/}"
+    if [[ -s $API_DIR/conflicts ]] && read -r conflicts < "$API_DIR/conflicts" && ((conflicts > 0)); then
+      printf '%s\n' "$((conflicts - 1))" > "$API_DIR/conflicts"
+      mkdir "$ref_dir"
+      printf '%040d\n' 1 > "$ref_dir/sha"
+      ref_error "${CONFLICT_STATUS:-422 Unprocessable Entity}" 'Reference already exists'
+    fi
+    if ! mkdir "$ref_dir" 2>/dev/null; then
+      ref_error "${CONFLICT_STATUS:-422 Unprocessable Entity}" 'Reference already exists'
+    fi
+    printf '%s\n' "$sha" > "$ref_dir/sha"
+    printf 'HTTP/2.0 201 Created\r\nContent-Type: application/json\r\n\r\n'
+    jq -n --arg ref "$ref" --arg sha "$sha" '{ref: $ref, object: {sha: $sha, type: "commit"}}'
+    ;;
+  "GET repos/test/rootfs/git/ref/tags/"*)
+    [[ -d $API_DIR/refs/${endpoint##*/} ]]
+    jq -n --arg ref "refs/tags/${endpoint##*/}" '{ref: $ref}'
     ;;
   "POST repos/test/rootfs/releases")
     [[ $draft == true && $latest == false && $target == "$(git rev-parse HEAD)" ]]
+    [[ $(cat "$API_DIR/refs/$tag/sha") == "$target" ]]
     printf '%s\n' "$release_body" > "$API_DIR/body"
-    jq -n --arg tag "$tag" '{draft: true, tag_name: $tag, id: 900}' | tee "$API_DIR/created.json"
+    jq -n --arg tag "$tag" --arg title "$title" '{draft: true, tag_name: $tag, name: $title, id: 900}' |
+      tee "$API_DIR/created.json"
     ;;
   "GET repos/test/rootfs/releases/900")
     cat "$API_DIR/created.json"
