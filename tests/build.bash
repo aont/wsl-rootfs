@@ -62,4 +62,9 @@ mkdir "$scratch/extracted"
 tar -xJf "$scratch/out.tar.xz" -C "$scratch/extracted"
 rg -Fxq 'VERSION_ID=3.25' "$scratch/extracted/etc/os-release"
 
+# Registry ports and Docker-specific tags are kept out of the OCI layout reference.
+cp "$scratch/alpine@$single_digest.json" "$scratch/alpine:_test..json"
+bash ./build.bash registry.example:5000/library/alpine _test. "${options[@]}"
+rg -Fq "docker://registry.example:5000/library/alpine@$single_digest oci:registry.example%3A5000/library/alpine:sha256-${single_digest#sha256:}" "$SKOPEO_LOG"
+
 echo 'Build tests passed.'

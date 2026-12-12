@@ -90,13 +90,22 @@ configure_registry_auth "$scratch"
 DIGEST=$(resolve_image_digest "$IMAGENAME" "$TAG" "$scratch" "$DIGEST")
 
 output_dir=$(dirname -- "$OUTPUT_PATH")
-oci_image="$OCIPATH/$IMAGENAME:$TAG"
-rootfs="$ROOTFSPATH/$IMAGENAME"
-mkdir -p -- "$(dirname -- "$oci_image")" "$(dirname -- "$rootfs")" "$output_dir"
+oci_repository=${IMAGENAME//:/%3A}
+oci_tag=$TAG
+# Docker tags allow some spellings that OCI layout references reject.
+if [[ ! $oci_tag =~ ^[A-Za-z0-9]+(([-._]|--)[A-Za-z0-9]+)*$ ]]; then
+  oci_tag="sha256-${DIGEST#sha256:}"
+fi
+oci_image="$oci_repository:$oci_tag"
+rootfs="$(realpath -m -- "$ROOTFSPATH")/$IMAGENAME"
+mkdir -p -- "$OCIPATH/$(dirname -- "$oci_repository")" "$(dirname -- "$rootfs")" "$output_dir"
 
-skopeo copy "${skopeo_auth_args[@]}" --retry-times 3 "docker://$IMAGENAME@$DIGEST" "oci:$oci_image"
-rm -rf -- "$rootfs"
-umoci raw unpack --image "$oci_image" "$rootfs"
+(
+  cd -- "$OCIPATH"
+  skopeo copy "${skopeo_auth_args[@]}" --retry-times 3 "docker://$IMAGENAME@$DIGEST" "oci:$oci_image"
+  rm -rf -- "$rootfs"
+  umoci raw unpack --image "$oci_image" "$rootfs"
+)
 
 archive_tmp=$(mktemp -- "$output_dir/.rootfs.XXXXXXXX")
 tar -I "xz -9e" -cf "$archive_tmp" --numeric-owner --xattrs --acls --selinux -p -C "$rootfs" .
