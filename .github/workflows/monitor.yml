@@ -1,0 +1,81 @@
+name: Monitor Docker images and publish WSL rootfs
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Monitoring ID or all
+        type: string
+        required: true
+        default: all
+      force:
+        description: Rebuild even if the amd64 digest is unchanged
+        type: boolean
+        default: false
+      dry_run:
+        description: Build and verify without publishing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  load-targets:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+      has_targets: ${{ steps.targets.outputs.has_targets }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Load monitoring targets
+        id: targets
+        shell: bash
+        env:
+          TARGET: ${{ github.event_name == 'schedule' && 'all' || inputs.target }}
+        run: |
+          set -euo pipefail
+          matrix=$(bash scripts/images.bash "$TARGET")
+          {
+            printf 'matrix=%s\n' "$matrix"
+            printf 'has_targets=%s\n' "$(jq '.include | length > 0' <<< "$matrix")"
+          } >> "$GITHUB_OUTPUT"
+
+  monitor:
+    needs: load-targets
+    if: needs.load-targets.outputs.has_targets == 'true'
+    name: Monitor ${{ matrix.id }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.load-targets.outputs.matrix) }}
+    concurrency:
+      group: monitor-${{ matrix.id }}
+      cancel-in-progress: false
+    env:
+      MONITOR_ID: ${{ matrix.id }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y skopeo umoci
+      - name: Check digest, build, verify and publish
+        id: monitor
+        shell: bash
+        env:
+          FORCE: ${{ inputs.force && 'true' || 'false' }}
+          DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+          GH_TOKEN: ${{ github.token }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: bash scripts/monitor.bash
+      - name: Summarize setup failure
+        if: failure() && steps.monitor.outcome == 'skipped'
+        shell: bash
+        run: printf -- '- **%s** — Failed during job setup.\n' "$MONITOR_ID" >> "$GITHUB_STEP_SUMMARY"

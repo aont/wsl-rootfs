@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --header) shift 2 ;;
+    --fail-with-body|--silent|--show-error) shift ;;
+    --data-binary) path=${2#@}; shift 2 ;;
+    *) url=$1; shift ;;
+  esac
+done
+read -r header
+[[ $header == "Authorization: Bearer $GH_TOKEN" ]]
+[[ $url == "https://uploads.github.com/repos/test/rootfs/releases/900/assets?name=${path##*/}" ]]
+jq -e '.draft == true' "$API_DIR/created.json" >/dev/null
+test -s "$path"
+name=${path##*/}
+if [[ $name == "${FAIL_ASSET:-}" ]]; then
+  echo 'Mock asset upload failed' >&2
+  exit 22
+fi
+printf '%s\n' "$name" >> "$API_DIR/uploads"
+jq -n --arg name "$name" '{name: $name, state: "uploaded"}'

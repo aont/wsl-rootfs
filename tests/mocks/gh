@@ -1,0 +1,70 @@
+#!/bin/bash
+set -euo pipefail
+
+[[ $1 == api ]]
+shift
+method=GET
+endpoint=''
+tag=''
+target=''
+release_body=''
+draft=''
+latest=''
+paginate=false
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --method) method=$2; shift 2 ;;
+    -H) shift 2 ;;
+    --paginate) paginate=true; shift ;;
+    --silent) shift ;;
+    -f|-F)
+      case "$2" in
+        tag_name=*) tag=${2#*=} ;;
+        target_commitish=*) target=${2#*=} ;;
+        body=*) release_body=${2#*=} ;;
+        draft=*) draft=${2#*=} ;;
+        make_latest=*) latest=${2#*=} ;;
+      esac
+      shift 2
+      ;;
+    *) endpoint=$1; shift ;;
+  esac
+done
+printf '%s %s\n' "$method" "$endpoint" >> "$API_DIR/log"
+case "$method $endpoint" in
+  "GET repos/test/rootfs/releases")
+    [[ $paginate == true ]]
+    cat "$API_DIR"/page*.json
+    [[ ${API_FAIL:-false} != true ]]
+    ;;
+  "GET repos/test/rootfs/releases/assets/"*)
+    cat "$API_DIR/asset-${endpoint##*/}.json"
+    ;;
+  "GET repos/test/rootfs/git/matching-refs/tags/"*)
+    cat "$API_DIR/refs.json"
+    ;;
+  "POST repos/test/rootfs/releases")
+    [[ $draft == true && $latest == false && $target == "$(git rev-parse HEAD)" ]]
+    printf '%s\n' "$release_body" > "$API_DIR/body"
+    jq -n --arg tag "$tag" '{draft: true, tag_name: $tag, id: 900}' | tee "$API_DIR/created.json"
+    ;;
+  "GET repos/test/rootfs/releases/900")
+    cat "$API_DIR/created.json"
+    ;;
+  "PATCH repos/test/rootfs/releases/900")
+    [[ $draft == false && $latest == false ]]
+    [[ $(wc -l < "$API_DIR/uploads") == 3 ]]
+    jq '.draft = false' "$API_DIR/created.json" > "$API_DIR/published.json"
+    cp "$API_DIR/published.json" "$API_DIR/created.json"
+    cat "$API_DIR/published.json"
+    [[ ${PUBLISH_RESPONSE_LOST:-false} != true ]]
+    ;;
+  "DELETE repos/test/rootfs/releases/900")
+    jq -e '.draft == true' "$API_DIR/created.json" >/dev/null
+    rm "$API_DIR/created.json"
+    ;;
+  *)
+    printf 'Unexpected GitHub API call: %s %s\n' "$method" "$endpoint" >&2
+    exit 2
+    ;;
+esac

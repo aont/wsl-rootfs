@@ -29,59 +29,23 @@ jobs:
       - name: Resolve build parameters
         id: params
         shell: bash
-        run: |
-          set -euo pipefail
-
-          IMAGE='${{ github.event.inputs.docker_hub_image }}'
-          if [[ "$IMAGE" != *:* ]]; then
-            echo "docker_hub_image must include a tag, e.g. ubuntu:noble-20251013" >&2
-            exit 1
-          fi
-
-          IMAGE_NAME="${IMAGE%:*}"
-          IMAGE_TAG="${IMAGE##*:}"
-          IMAGE_BASENAME="${IMAGE_NAME##*/}"
-
-          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
-          RELEASE_TAG="$(python3 - <<'PY'
-          import re
-          import subprocess
-
-          version_pattern = re.compile(rb"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
-
-          def latest_version(*tag_options):
-              tags = subprocess.check_output(["git", "tag", *tag_options, "--list", "v*.*.*"])
-              matches = (version_pattern.fullmatch(tag) for tag in tags.splitlines())
-              return max((tuple(map(int, match.groups())) for match in matches if match), default=None)
-
-          version = latest_version("--points-at", "HEAD")
-          if version is None:
-              major, minor, patch = latest_version() or (0, 0, 0)
-              version = (major, minor, patch + 1)
-
-          print("v{}.{}.{}".format(*version))
-          PY
-          )"
-
-          OUTPUT_FILENAME="${IMAGE_BASENAME}_${IMAGE_TAG}_${SHORT_SHA}.tar.xz"
-
-          echo "image_name=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
-          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
-          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-          echo "output_filename=${OUTPUT_FILENAME}" >> "$GITHUB_OUTPUT"
+        env:
+          DOCKER_HUB_IMAGE: ${{ inputs.docker_hub_image }}
+        run: bash scripts/manual-parameters.bash
 
       - name: Build rootfs archive (skopeo + umoci via build.bash, root privilege)
         shell: bash
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          IMAGE_NAME: ${{ steps.params.outputs.image_name }}
+          IMAGE_TAG: ${{ steps.params.outputs.image_tag }}
+          OUTPUT_FILENAME: ${{ steps.params.outputs.output_filename }}
         run: |
           set -euo pipefail
           mkdir -p dist
           sudo --preserve-env=DOCKERHUB_USERNAME,DOCKERHUB_TOKEN bash ./build.bash \
-            '${{ steps.params.outputs.image_name }}' \
-            '${{ steps.params.outputs.image_tag }}' \
-            --output "dist/${{ steps.params.outputs.output_filename }}"
+            "$IMAGE_NAME" "$IMAGE_TAG" --output "dist/$OUTPUT_FILENAME"
       - name: Upload archive to GitHub Release
         uses: softprops/action-gh-release@v3
         with:

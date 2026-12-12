@@ -1,0 +1,15 @@
+[
+  {"id": "alpine-3.25", "image": "docker.io/library/alpine", "tag": "3.25", "name": "Alpine 3.25"},
+  {"id": "alpine-3.24", "image": "docker.io/library/alpine", "tag": "3.24", "name": "Alpine 3.24"},
+  {"id": "alpine-edge", "image": "docker.io/library/alpine", "tag": "edge", "name": "Alpine Edge"},
+  {"id": "archlinux", "image": "docker.io/library/archlinux", "tag": "base", "name": "Arch Linux"},
+  {"id": "debian-13", "image": "docker.io/library/debian", "tag": "13", "name": "Debian 13"},
+  {"id": "debian-12", "image": "docker.io/library/debian", "tag": "12", "name": "Debian 12"},
+  {"id": "ubuntu-26.04", "image": "docker.io/library/ubuntu", "tag": "26.04", "name": "Ubuntu 26.04"},
+  {"id": "ubuntu-24.04", "image": "docker.io/library/ubuntu", "tag": "24.04", "name": "Ubuntu 24.04"},
+  {"id": "rocky-10", "image": "docker.io/rockylinux/rockylinux", "tag": "10", "name": "Rocky Linux 10"},
+  {"id": "rocky-9", "image": "docker.io/rockylinux/rockylinux", "tag": "9", "name": "Rocky Linux 9"},
+  {"id": "fedora-45", "image": "docker.io/library/fedora", "tag": "45", "name": "Fedora 45"},
+  {"id": "fedora-44", "image": "docker.io/library/fedora", "tag": "44", "name": "Fedora 44"},
+  {"id": "opensuse-tumbleweed", "image": "docker.io/opensuse/tumbleweed", "tag": "latest", "name": "openSUSE Tumbleweed"}
+]
