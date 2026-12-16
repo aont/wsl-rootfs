@@ -31,9 +31,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y skopeo umoci jq
+        run: bash scripts/install-ci-dependencies.bash skopeo umoci jq
 
       - name: Resolve build parameters
         id: params

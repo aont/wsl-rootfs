@@ -62,9 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y skopeo umoci
+        run: bash scripts/install-ci-dependencies.bash skopeo umoci
       - name: Check digest, build, verify and publish
         id: monitor
         shell: bash

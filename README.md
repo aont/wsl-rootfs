@@ -69,9 +69,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y skopeo jq umoci tar xz-utils
+        run: bash scripts/install-ci-dependencies.bash skopeo jq umoci tar xz-utils
 
       - name: Build rootfs archive
         run: |
